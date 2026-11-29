@@ -1,0 +1,59 @@
+# Runs the Tapster reporter bot on GitHub's servers, around the clock.
+#
+# Each run reports for 75 minutes and a new run is triggered every hour.
+# The concurrency group makes the next run wait for the current one, so
+# there is always one reporter running and never two.
+#
+# Setup: run `./deploy.sh cloud` once on your computer and paste what it
+# prints into a repository secret named REPORTER_MNEMONICS.
+name: Tapster reporter
+
+on:
+  schedule:
+    - cron: "0 * * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: tapster-reporter
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 85
+    env:
+      TAPSTER_REALM: gno.land/r/g1wdkzlexhwjvltvzkfmexyrm6jf5syzrrg0ymzy/tapster/v0
+      CHAIN_ID: onyx-1
+      RPC: https://rpc.onyx.testnets.gno.land:443
+      GNO_VERSION: v1.8.0-rc.1
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install gnokey (checksum verified)
+        run: |
+          mkdir -p bin
+          base=https://github.com/gnolang/gno/releases/download/$GNO_VERSION
+          curl -fsSL -o bin/gnokey_linux_amd64 $base/gnokey_linux_amd64
+          curl -fsSL -o bin/CHECKSUMS.txt $base/CHECKSUMS.txt
+          want=$(grep " gnokey_linux_amd64$" bin/CHECKSUMS.txt | awk '{print $1}')
+          got=$(sha256sum bin/gnokey_linux_amd64 | awk '{print $1}')
+          test -n "$want" && test "$want" = "$got"
+          mv bin/gnokey_linux_amd64 bin/gnokey && chmod +x bin/gnokey
+
+      - name: Report prices
+        env:
+          REPORTER_MNEMONICS: ${{ secrets.REPORTER_MNEMONICS }}
+          RUN_MINUTES: "75"
+        run: |
+          if [ -z "$REPORTER_MNEMONICS" ]; then
+            echo "::warning::Secret REPORTER_MNEMONICS is not set. Run ./deploy.sh cloud and add it."
+            exit 0
+          fi
+          node bot/reporter.mjs

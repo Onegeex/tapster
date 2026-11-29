@@ -14,7 +14,9 @@
 // Needs Node 18+ (built-in fetch) and gnokey on PATH or at GNOKEY.
 
 import { spawn } from "node:child_process";
-import { readFileSync, existsSync } from "node:fs";
+import { readFileSync, existsSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { spawnSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -32,13 +34,40 @@ const cfg = {
   rpc: process.env.RPC || "https://rpc.onyx.testnets.gno.land:443",
   pairs: (process.env.PAIRS || "GNOT-USD,BTC-USD,ETH-USD,XAU-USD").split(",").map((s) => s.trim()),
   maxSourceSpreadBps: Number(process.env.MAX_SOURCE_SPREAD_BPS || 200),
-  gasWanted: process.env.GAS_WANTED || "30000000",
-  gasFee: process.env.GAS_FEE || "40000ugnot",
+  // Onyx charges 1 ugnot per 1000 gas and the whole fee is spent, so fees
+  // are sized to the call: a plain Submit uses ~7.5-8M gas; the first Submit
+  // of a round also closes the previous round (~13-14M with a slash).
+  gasWanted: process.env.GAS_WANTED || "10000000",
+  gasFee: process.env.GAS_FEE || "10000ugnot",
+  gasWantedClose: process.env.GAS_WANTED_CLOSE || "22000000",
+  gasFeeClose: process.env.GAS_FEE_CLOSE || "22000ugnot",
   // Demo only: this key reports a price this many bps too high, to show
   // slashing live. Never set it on a real reporter.
   chaosKey: process.env.CHAOS_KEY || "",
   chaosBps: Number(process.env.CHAOS_BPS || 3000),
 };
+// Cloud mode: REPORTER_MNEMONICS holds one recovery phrase per reporter,
+// separated by "|". The keys are restored into a throwaway key store with an
+// empty password, so no key files live in the repository.
+if (process.env.REPORTER_MNEMONICS) {
+  const phrases = process.env.REPORTER_MNEMONICS.split("|").map((s) => s.trim().replace(/\s+/g, " ")).filter(Boolean);
+  const home = mkdtempSync(join(tmpdir(), "tapster-keys-"));
+  cfg.keys = [];
+  phrases.forEach((m, i) => {
+    const name = `cloud-r${i + 1}`;
+    const r = spawnSync(cfg.gnokey, ["add", name, "--recover", "--insecure-password-stdin", "-home", home], { input: `${m}\n\n` });
+    if (r.status !== 0) {
+      console.error(`could not restore ${name}: ${String(r.stderr || r.stdout).slice(0, 200)}`);
+      process.exit(1);
+    }
+    cfg.keys.push(name);
+  });
+  cfg.home = home;
+  cfg.password = "";
+  process.env.KEY_PASSWORD = "";
+}
+const runMinutes = Number(process.env.RUN_MINUTES || 0); // 0 = forever
+const startedAt = Date.now();
 const args = new Set(process.argv.slice(2));
 const DRY = args.has("--dry-run");
 const ONCE = args.has("--once");
@@ -153,19 +182,19 @@ async function feeds() {
 }
 
 // gnokey locks its key store; retry briefly if another gnokey holds it.
-async function gnokeyCall(key, func, args) {
+async function gnokeyCall(key, func, args, big = false) {
   for (let i = 0; i < 4; i++) {
-    const r = await gnokeyOnce(key, func, args);
+    const r = await gnokeyOnce(key, func, args, big);
     if (!/resource temporarily unavailable|error initializing DB/.test(r.out)) return r;
     await sleep(1500 + Math.random() * 1500);
   }
-  return gnokeyOnce(key, func, args);
+  return gnokeyOnce(key, func, args, big);
 }
 
-function gnokeyOnce(key, func, args) {
+function gnokeyOnce(key, func, args, big = false) {
   const argv = ["maketx", "call", "-pkgpath", cfg.realm, "-func", func];
   for (const a of args) argv.push("-args", String(a));
-  argv.push("-gas-fee", cfg.gasFee, "-gas-wanted", cfg.gasWanted, "-broadcast", "-chainid", cfg.chainId, "-remote", cfg.rpc, "-insecure-password-stdin");
+  argv.push("-gas-fee", big ? cfg.gasFeeClose : cfg.gasFee, "-gas-wanted", big ? cfg.gasWantedClose : cfg.gasWanted, "-broadcast", "-chainid", cfg.chainId, "-remote", cfg.rpc, "-insecure-password-stdin");
   if (cfg.home) argv.push("-home", cfg.home);
   argv.push(key);
   return new Promise((resolve) => {
@@ -187,6 +216,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Main loop
 
 const reported = new Map(); // `${key}|${pair}` -> round id
+const firstDone = new Set(); // `${pair}|${round}` once any of our keys reported
 
 async function tick() {
   let fs;
@@ -229,7 +259,13 @@ async function tick() {
         reported.set(`${key}|${pair}`, round);
         continue;
       }
-      const res = await gnokeyCall(key, "Submit", [pair, v.toString()]);
+      // The first report of a round also closes the previous one: more gas.
+      const opensRound = !firstDone.has(`${pair}|${round}`);
+      let res = await gnokeyCall(key, "Submit", [pair, v.toString()], opensRound);
+      if (!res.ok && /out of gas/i.test(res.out) && !opensRound) {
+        res = await gnokeyCall(key, "Submit", [pair, v.toString()], true);
+      }
+      if (res.ok) firstDone.add(`${pair}|${round}`);
       if (res.ok) {
         log(`${key} ${pair} = ${p} (round ${round}; ${srcTxt})`);
         reported.set(`${key}|${pair}`, round);
@@ -297,6 +333,10 @@ if (ONCE) {
 } else {
   for (;;) {
     await tick();
+    if (runMinutes && Date.now() - startedAt > runMinutes * 60000) {
+      log(`ran for ${runMinutes} minutes, exiting`);
+      break;
+    }
     await sleep(15000 + Math.random() * 10000);
   }
 }

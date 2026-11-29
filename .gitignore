@@ -3,3 +3,5 @@ dist/
 bot/.env
 shots/
 *.bak
+.cloud-*.phrase
+.cloud-secret.txt

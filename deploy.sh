@@ -100,6 +100,13 @@ write_bot_env() {
 }
 
 if [ "${1:-}" = "status" ]; then show_status; exit 0; fi
+if [ "${1:-}" = "balances" ]; then
+  for n in "$KEY" tapster-r2 tapster-r3 cloud-r1 cloud-r2; do
+    a="$(addr_of "$n")"; [ -n "$a" ] || continue
+    b="$(balance "$a")"; printf "  %-14s %s  %s GNOT\n" "$n" "$a" "$(( ${b:-0} / 1000000 ))"
+  done
+  exit 0
+fi
 
 # ---------------------------------------------------------------------------
 # Extra reporters (optional, for a livelier demo)
@@ -107,9 +114,9 @@ if [ "${1:-}" = "reporters" ]; then
   echo "Creating reporter keys. Use the SAME password as $KEY so the bot can unlock all of them."
   for n in tapster-r2 tapster-r3; do
     a="$(ensure_key "$n")"; b="$(balance "$a")"
-    if [ "${b:-0}" -lt 3500000 ]; then
-      info "Sending 4 GNOT from $KEY to $n ($a)"
-      tx send -to "$a" -send 4000000ugnot -gas-fee 20000ugnot -gas-wanted 2000000 \
+    if [ "${b:-0}" -lt 10000000 ]; then
+      info "Sending $((CLOUD_FUND/1000000)) GNOT from $KEY to $n ($a)"
+      tx send -to "$a" -send "${CLOUD_FUND}ugnot" -gas-fee 20000ugnot -gas-wanted 2000000 \
         -broadcast -chainid "$CHAIN_ID" -remote "$RPC" "$KEY"
     fi
     info "Staking 2 GNOT as $n"
@@ -119,6 +126,58 @@ if [ "${1:-}" = "reporters" ]; then
   write_bot_env "$KEY,tapster-r2,tapster-r3"
   bold "Done. The bot will report with $KEY, tapster-r2 and tapster-r3."
   echo "  Start it with:  cd bot && node reporter.mjs"
+  exit 0
+fi
+
+# ---------------------------------------------------------------------------
+# Cloud reporters: run the bot on GitHub Actions instead of this computer
+if [ "${1:-}" = "cloud" ]; then
+  [ "$(pkg_status "$TAPSTER")" = "live" ] || die "$TAPSTER is not live yet"
+  phrases=""
+  CLOUD_FUND="${CLOUD_FUND:-50000000}"  # 50 GNOT each, about 3 days of reporting
+  for i in 1 2; do
+    n="cloud-r$i"
+    if [ -z "$(addr_of "$n")" ]; then
+      m="$("$GNOKEY" generate 2>/dev/null | tail -1)"
+      [ "$(echo "$m" | wc -w | tr -d ' ')" = "24" ] || die "could not generate a recovery phrase"
+      printf '%s\n\n' "$m" | "$GNOKEY" add "$n" --recover --insecure-password-stdin >/dev/null 2>&1 || die "could not create $n"
+      echo "$m" > ".cloud-r$i.phrase"
+    fi
+    [ -f ".cloud-r$i.phrase" ] || die "$n exists but .cloud-r$i.phrase is missing; delete the key with: $GNOKEY delete $n"
+    a="$(addr_of "$n")"; b="$(balance "$a")"
+    if [ "${b:-0}" -lt 10000000 ]; then
+      info "Sending $((CLOUD_FUND/1000000)) GNOT from $KEY to $n ($a)"
+      tx send -to "$a" -send "${CLOUD_FUND}ugnot" -gas-fee 20000ugnot -gas-wanted 2000000 \
+        -broadcast -chainid "$CHAIN_ID" -remote "$RPC" "$KEY"
+    fi
+    st="$(query vm/qeval "$TAPSTER.ReporterStake(\"$a\")" | head -1)"
+    if echo "$st" | grep -q "(0 int64)"; then
+      info "Staking 2 GNOT as $n"
+      printf '\n' | "$GNOKEY" maketx call -pkgpath "$TAPSTER" -func Stake -args "Cloud reporter $i" -send 2000000ugnot \
+        -gas-fee "$GAS_FEE" -gas-wanted "$GAS_WANTED" -broadcast -chainid "$CHAIN_ID" -remote "$RPC" \
+        -insecure-password-stdin "$n"
+    fi
+    phrases="$phrases${phrases:+|}$(cat ".cloud-r$i.phrase")"
+  done
+  printf '%s' "$phrases" > .cloud-secret.txt
+  (command -v pbcopy >/dev/null && pbcopy < .cloud-secret.txt && copied=1) || copied=0
+  bold "Cloud reporters are funded and staked."
+  echo
+  echo "Last step, in your browser:"
+  echo "  1. Open https://github.com/Onegeex/tapster/settings/secrets/actions/new"
+  echo "  2. Name:  REPORTER_MNEMONICS"
+  if [ "$copied" = "1" ]; then
+    echo "  3. Value: press Cmd+V (it is already on your clipboard), then click Add secret"
+  else
+    echo "  3. Value: paste the contents of the file .cloud-secret.txt, then click Add secret"
+  fi
+  echo "  4. Open https://github.com/Onegeex/tapster/actions , pick 'Tapster reporter', click 'Run workflow'"
+  echo
+  echo "After that the bot runs on GitHub around the clock; you can stop it on this computer."
+  echo
+  echo "Each cloud reporter spends about 18 GNOT a day on fees. Top them up from https://faucet.gno.land:"
+  for i in 1 2; do echo "  cloud-r$i: $(addr_of "cloud-r$i")"; done
+  echo "Check their balances any time with: ./deploy.sh balances"
   exit 0
 fi
 
