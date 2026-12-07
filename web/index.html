@@ -398,7 +398,14 @@ async function load() {
     const detailed = await Promise.all(all.feeds.map(f => render(TAPSTER, "json/" + f.pair)));
     const before = Object.fromEntries(Object.values(S.feeds).map(f => [f.pair, f.price]));
     const cutoff = nowS() - 86400;
-    for (const f of detailed) { const h = (f.history || []).filter(x => x[0] >= cutoff); f.history = h.length >= 2 ? h : (f.history || []).slice(-2); }
+    for (const f of detailed) {
+      // Charts show the last 24 hours of continuous reporting. After a pause, the first
+      // answer is the stale round closed late, so it is dropped with the gap.
+      let h = (f.history || []).filter(x => x[0] >= cutoff), cut = 0;
+      for (let i = 1; i < h.length; i++) if (h[i][0] - h[i - 1][0] > 3600) cut = i + 1;
+      if (h.length - cut >= 2) h = h.slice(cut);
+      f.history = h.length >= 2 ? h : (f.history || []).slice(-2);
+    }
     S.feeds = Object.fromEntries(detailed.map(f => [f.pair, f]));
     S.moved = Object.fromEntries(Object.keys(S.feeds).map(p => [p, before[p] !== undefined && before[p] !== S.feeds[p].price]));
     S.order = ["GNOT-USD", "BTC-USD", "ETH-USD", "XAU-USD"].filter(p => S.feeds[p]).concat(Object.keys(S.feeds).filter(p => !PAIRS[p]));
