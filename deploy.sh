@@ -196,7 +196,13 @@ fi
 # slashed on-chain. Run it while recording the demo video.
 #   ./deploy.sh slash-demo
 if [ "${1:-}" = "slash-demo" ]; then
-  n=tapster-r2; a="$(ensure_key "$n")"; b="$(balance "$a")"
+  # A throwaway key with an empty password, so nothing has to be typed.
+  n=fat-finger-fred
+  if [ -z "$(addr_of "$n")" ]; then
+    m="$("$GNOKEY" generate 2>/dev/null | tail -1)"
+    printf '%s\n\n' "$m" | "$GNOKEY" add "$n" --recover --insecure-password-stdin >/dev/null 2>&1 || die "could not create $n"
+  fi
+  a="$(addr_of "$n")"; b="$(balance "$a")"
   if [ "${b:-0}" -lt 3000000 ]; then
     info "Sending 4 GNOT from $KEY to $n"
     tx send -to "$a" -send 4000000ugnot -gas-fee 20000ugnot -gas-wanted 2000000 \
@@ -212,7 +218,7 @@ if [ "${1:-}" = "slash-demo" ]; then
   bold "Fat-finger Fred now reports GNOT-USD 8% high for about 12 minutes."
   echo "  Watch it get slashed: https://tapster-gno.vercel.app/#feeds  (Last round panel)"
   echo "  and on-chain:         $GNOWEB/r/$ADMIN/tapster/v0:activity"
-  cd bot && REPORTER_KEYS="$n" CHAOS_KEY="$n" CHAOS_BPS=800 PAIRS=GNOT-USD RUN_MINUTES=12 node reporter.mjs
+  cd bot && REPORTER_KEYS="$n" KEY_PASSWORD="" CHAOS_KEY="$n" CHAOS_BPS=800 PAIRS=GNOT-USD RUN_MINUTES=12 node reporter.mjs
   exit 0
 fi
 
