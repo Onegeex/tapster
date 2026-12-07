@@ -38,6 +38,21 @@ Rounds close lazily: the first report of a new round finalizes the previous one,
 - **Deterministic integer math.** `tapmath` has no floats. Unit conversions round in the payer-safe direction and are overflow-checked.
 - **Validate before write.** Entry points validate every input before touching state.
 
+### Economic security: what it guarantees today, and what it doesn't
+
+An oracle is only as safe as the stake behind it. Being plain about the current state:
+
+| | Today on the Onyx testnet | What it means |
+|---|---|---|
+| Who reports | Two cloud reporters run by the author, plus anyone who stakes | Effectively a trusted feed while the reporter set is this small |
+| Cost to move a price | Over half the stake reporting that round | Small on testnet; it grows with every reporter who joins |
+| Who pays honest reporters | Slashes plus sponsors calling `Fund` | Rewards depend on sponsors until slashes or fees fund them |
+| Disputes | None: a price is final when its round closes | Consumers limit damage with `MustPriceFresh` and their own bounds |
+
+What already protects consumers: a price needs `minReports` reports or the round has no answer, stale prices are refused by `PriceFresh`, the bot skips rounds where exchanges disagree by more than 2%, and stake stays slashable for an hour after a reporter leaves. The admin can raise the minimum stake with `SetProtocol` as more GNOT secures the feeds.
+
+What it would take for mainnet, in order: an independent reporter set (stake weight capped per reporter), a minimum stake priced against the value that consumers settle, a challenge window during which any staker can dispute a round, and a small read fee from consumers that keeps the reward pools funded without sponsors.
+
 ## Use Tapster from your realm
 
 ```go
@@ -131,6 +146,8 @@ deploy.sh        one-command deploy to onyx-1
 ./deploy.sh              # downloads gnokey, creates key tapster-admin, deploys all three packages
 ./deploy.sh reporters    # optional: 2 more reporter keys, funded and staked
 ./deploy.sh status       # check whether onyx's approver has enabled the packages
+./deploy.sh boost        # raise reporter stake and fund every reward pool
+./deploy.sh slash-demo   # one reporter posts GNOT-USD 8% high and is slashed on-chain
 ```
 
 The script asks you to fund the new address from [faucet.gno.land](https://faucet.gno.land) (about 40 GNOT). It rewrites the package paths to your address's namespace, writes your address as admin, submits the packages in dependency order, and waits for the testnet approver. Onyx stores new packages as inert until the approver enables them.
@@ -144,7 +161,7 @@ node reporter.mjs --dry-run   # show prices from the exchanges, submit nothing
 node reporter.mjs             # report every round
 ```
 
-The bot takes the median of CoinGecko, Kraken, Coinbase, OKX and KuCoin (whichever list the pair). It skips a round when sources disagree by more than 2%, so an honest reporter is never slashed for a bad exchange. XAU-USD uses PAX Gold (1 token = 1 troy ounce). For a live slashing demo, set `CHAOS_KEY=tapster-r3` and that key reports 30% high.
+The bot takes the median of CoinGecko, Kraken, Coinbase, OKX and KuCoin (whichever list the pair). It skips a round when sources disagree by more than 2%, so an honest reporter is never slashed for a bad exchange. XAU-USD uses PAX Gold (1 token = 1 troy ounce). For a live slashing demo, run `./deploy.sh slash-demo`: a throwaway reporter posts GNOT-USD 8% high for two rounds and loses 5% of its stake each time.
 
 ### Web app
 
@@ -163,6 +180,7 @@ The 34 tests cover the median and weighted median, the conversions, the staking 
 - Mainnet deployment once the hackathon closes, then monthly releases.
 - More pairs (SOL, USDC peg monitor, NGN-USD) and per-feed heartbeat updates.
 - A `p/` client package with TWAP helpers over `History`.
+- A challenge window and per-reporter stake caps (see Economic security above).
 - Reporter reputation that decays, using the cross-realm reputation work in the ecosystem.
 
 ## License

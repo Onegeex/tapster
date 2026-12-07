@@ -4,6 +4,10 @@
 #   ./deploy.sh            deploy tapmath, tapster and tab to the onyx testnet
 #   ./deploy.sh status     show whether each package is enabled yet
 #   ./deploy.sh reporters  create 2 extra reporter keys, fund and stake them
+#   ./deploy.sh cloud      create the GitHub Actions reporter keys
+#   ./deploy.sh balances   show every key's GNOT balance
+#   ./deploy.sh boost      top up and raise reporter stake, fund every reward pool
+#   ./deploy.sh slash-demo one reporter posts a bad price and gets slashed live
 #
 # It downloads gnokey (checksum-verified) into ./bin, creates or reuses a key
 # named tapster-admin, rewrites the package paths to that key's namespace,
@@ -126,6 +130,72 @@ if [ "${1:-}" = "reporters" ]; then
   write_bot_env "$KEY,tapster-r2,tapster-r3"
   bold "Done. The bot will report with $KEY, tapster-r2 and tapster-r3."
   echo "  Start it with:  cd bot && node reporter.mjs"
+  exit 0
+fi
+
+# ---------------------------------------------------------------------------
+# Boost: put real stake and real rewards behind every feed
+#   ./deploy.sh boost
+# Tops up the cloud reporters' fee balances, raises their stake, and funds
+# the reward pools that are still empty. Amounts can be changed with
+# TOPUP_TO, STAKE_TO and POOL_EACH (in GNOT).
+if [ "${1:-}" = "boost" ]; then
+  TOPUP_TO=$(( ${TOPUP_TO:-35} * 1000000 ))
+  STAKE_TO=$(( ${STAKE_TO:-10} * 1000000 ))
+  POOL_EACH=$(( ${POOL_EACH:-8} * 1000000 ))
+  call() { local who="$1" send="$2"; shift 2
+    printf '\n' | "$GNOKEY" maketx call -pkgpath "$TAPSTER" "$@" ${send:+-send "${send}ugnot"} \
+      -gas-fee "$GAS_FEE" -gas-wanted "$GAS_WANTED" -broadcast -chainid "$CHAIN_ID" -remote "$RPC" \
+      -insecure-password-stdin "$who" >/dev/null && echo "    done" || echo "    failed"; }
+  bold "Admin $ADMIN has $(( $(balance "$ADMIN") / 1000000 )) GNOT"
+  for n in cloud-r1 cloud-r2; do
+    a="$(addr_of "$n")"; [ -n "$a" ] || { info "$n not found, skipping"; continue; }
+    st="$(query vm/qeval "$TAPSTER.ReporterStake(\"$a\")" | head -1 | grep -oE '^\(-?[0-9]+' | tr -d '(')"; st="${st:-0}"
+    add=$(( STAKE_TO > st ? STAKE_TO - st : 0 ))
+    b="$(balance "$a")"; b="${b:-0}"; need=$(( TOPUP_TO + add - b ))
+    if [ "$need" -gt 0 ]; then
+      info "Sending $((need/1000000)) GNOT to $n for fees and stake"
+      tx send -to "$a" -send "${need}ugnot" -gas-fee 20000ugnot -gas-wanted 2000000 \
+        -broadcast -chainid "$CHAIN_ID" -remote "$RPC" "$KEY" >/dev/null && echo "    done" || echo "    failed"
+    fi
+    if [ "$add" -gt 0 ]; then
+      info "$n stakes $((add/1000000)) more GNOT (total $((STAKE_TO/1000000)))"
+      call "$n" "$add" -func Stake -args "Cloud reporter ${n#cloud-r}"
+    fi
+  done
+  for p in BTC-USD ETH-USD XAU-USD GNOT-USD; do
+    pool="$("$GNOKEY" query vm/qrender -data "$TAPSTER:json/$p" -remote "$RPC" 2>/dev/null | grep -oE '"pool": ?[0-9]+' | grep -oE '[0-9]+$')"
+    if [ "${pool:-0}" -lt "$POOL_EACH" ]; then
+      info "Funding the $p reward pool with $(( (POOL_EACH - ${pool:-0}) / 1000000 )) GNOT"
+      tx call -pkgpath "$TAPSTER" -func Fund -args "$p" -send "$(( POOL_EACH - ${pool:-0} ))ugnot" \
+        -gas-fee "$GAS_FEE" -gas-wanted "$GAS_WANTED" -broadcast -chainid "$CHAIN_ID" -remote "$RPC" "$KEY" >/dev/null && echo "    done" || echo "    failed"
+    fi
+  done
+  echo; exec "$0" balances
+fi
+
+# ---------------------------------------------------------------------------
+# Slash demo: one reporter posts GNOT-USD 8% too high for two rounds and is
+# slashed on-chain. Run it while recording the demo video.
+#   ./deploy.sh slash-demo
+if [ "${1:-}" = "slash-demo" ]; then
+  n=tapster-r2; a="$(ensure_key "$n")"; b="$(balance "$a")"
+  if [ "${b:-0}" -lt 3000000 ]; then
+    info "Sending 4 GNOT from $KEY to $n"
+    tx send -to "$a" -send 4000000ugnot -gas-fee 20000ugnot -gas-wanted 2000000 \
+      -broadcast -chainid "$CHAIN_ID" -remote "$RPC" "$KEY" >/dev/null
+  fi
+  st="$(query vm/qeval "$TAPSTER.ReporterStake(\"$a\")" | head -1)"
+  if echo "$st" | grep -q "(0 int64)"; then
+    info "Staking 2 GNOT as 'Fat-finger Fred'"
+    printf '\n' | "$GNOKEY" maketx call -pkgpath "$TAPSTER" -func Stake -args "Fat-finger Fred" -send 2000000ugnot \
+      -gas-fee "$GAS_FEE" -gas-wanted "$GAS_WANTED" -broadcast -chainid "$CHAIN_ID" -remote "$RPC" \
+      -insecure-password-stdin "$n" >/dev/null
+  fi
+  bold "Fat-finger Fred now reports GNOT-USD 8% high for about 12 minutes."
+  echo "  Watch it get slashed: https://tapster-gno.vercel.app/#feeds  (Last round panel)"
+  echo "  and on-chain:         $GNOWEB/r/$ADMIN/tapster/v0:activity"
+  cd bot && REPORTER_KEYS="$n" KEY_PASSWORD="" CHAOS_KEY="$n" CHAOS_BPS=800 PAIRS=GNOT-USD RUN_MINUTES=12 node reporter.mjs
   exit 0
 fi
 
