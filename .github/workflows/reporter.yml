@@ -1,9 +1,9 @@
 # Runs the Tapster reporter bot on GitHub's servers, around the clock.
 #
-# GitHub starts scheduled jobs late and sometimes skips them, so each run
-# reports for almost 6 hours (the job limit) and runs are requested twice an
-# hour. The concurrency group keeps exactly one run going and one waiting, so
-# a new run takes over as soon as the previous one ends.
+# Each run reports for almost 6 hours (the job limit) and then starts the
+# next run itself, so reporting never waits on GitHub's schedule, which can
+# skip hours at a time. The schedule stays as a backup. The concurrency group
+# keeps exactly one run going and at most one waiting.
 #
 # Setup: run `./deploy.sh cloud` once on your computer and paste what it
 # prints into a repository secret named REPORTER_MNEMONICS.
@@ -21,6 +21,7 @@ concurrency:
 
 permissions:
   contents: read
+  actions: write
 
 jobs:
   report:
@@ -59,3 +60,9 @@ jobs:
             exit 0
           fi
           node bot/reporter.mjs
+
+      - name: Start the next run
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run reporter.yml --repo "$GITHUB_REPOSITORY" --ref main
