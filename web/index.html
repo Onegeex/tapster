@@ -401,9 +401,10 @@ async function load() {
     for (const f of detailed) {
       // Charts show the last 24 hours of continuous reporting. After a pause, the first
       // answer is the stale round closed late, so it is dropped with the gap.
-      let h = (f.history || []).filter(x => x[0] >= cutoff), cut = 0;
+      let h = f.history || [], cut = 0;
       for (let i = 1; i < h.length; i++) if (h[i][0] - h[i - 1][0] > 3600) cut = i + 1;
       if (h.length - cut >= 2) h = h.slice(cut);
+      h = h.filter(x => x[0] >= cutoff);
       f.history = h.length >= 2 ? h : (f.history || []).slice(-2);
     }
     S.feeds = Object.fromEntries(detailed.map(f => [f.pair, f]));
