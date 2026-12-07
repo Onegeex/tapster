@@ -34,13 +34,11 @@ const cfg = {
   rpc: process.env.RPC || "https://rpc.onyx.testnets.gno.land:443",
   pairs: (process.env.PAIRS || "GNOT-USD,BTC-USD,ETH-USD,XAU-USD").split(",").map((s) => s.trim()),
   maxSourceSpreadBps: Number(process.env.MAX_SOURCE_SPREAD_BPS || 200),
-  // Onyx charges 1 ugnot per 1000 gas and the whole fee is spent, so fees
-  // are sized to the call: a plain Submit uses ~7.5-8M gas; the first Submit
-  // of a round also closes the previous round (~13-14M with a slash).
-  gasWanted: process.env.GAS_WANTED || "10000000",
-  gasFee: process.env.GAS_FEE || "10000ugnot",
-  gasWantedClose: process.env.GAS_WANTED_CLOSE || "22000000",
-  gasFeeClose: process.env.GAS_FEE_CLOSE || "22000ugnot",
+  // Every call is simulated first and sent with the measured gas + 25%.
+  // MAX_GAS only caps that (onyx: 1 ugnot per 1000 gas, so 300M = 0.3 GNOT).
+  maxGas: Number(process.env.MAX_GAS || 300000000),
+  gasWanted: "10000000",
+  gasFee: "10000ugnot",
   // Demo only: this key reports a price this many bps too high, to show
   // slashing live. Never set it on a real reporter.
   chaosKey: process.env.CHAOS_KEY || "",
@@ -181,20 +179,40 @@ async function feeds() {
   return m;
 }
 
-// gnokey locks its key store; retry briefly if another gnokey holds it.
-async function gnokeyCall(key, func, args, big = false) {
+// Run gnokey, retrying briefly if another gnokey process holds the key store.
+async function gnokeyRetry(key, func, args, gas, simulate) {
+  let r;
   for (let i = 0; i < 4; i++) {
-    const r = await gnokeyOnce(key, func, args, big);
+    r = await gnokeyOnce(key, func, args, gas, simulate);
     if (!/resource temporarily unavailable|error initializing DB/.test(r.out)) return r;
     await sleep(1500 + Math.random() * 1500);
   }
-  return gnokeyOnce(key, func, args, big);
+  return r;
 }
 
-function gnokeyOnce(key, func, args, big = false) {
+// Simulate the call first (free), then send it with the measured gas plus a
+// margin. Gas use grows with the realm's stored state, so a fixed limit goes
+// stale; measuring every time keeps fees exact and calls from running out.
+async function gnokeyCall(key, func, args) {
+  const sim = await gnokeyRetry(key, func, args, { wanted: String(cfg.maxGas), fee: Math.ceil(cfg.maxGas / 1000) + "ugnot" }, true);
+  if (!sim.ok) return sim; // the call would fail anyway (e.g. already reported): don't pay for it
+  const used = Number(sim.out.match(/estimated gas usage:\s*(\d+)/)?.[1] || 0);
+  const price = sim.out.match(/current gas price:\s*(\d+)ugnot\/(\d+)gas/);
+  const num = price ? Number(price[1]) : 1, den = price ? Number(price[2]) : 1000;
+  const wanted = Math.min(cfg.maxGas, Math.ceil(used * 1.25) + 1000000);
+  const fee = Math.ceil((wanted * num) / den) + 1;
+  const res = await gnokeyRetry(key, func, args, { wanted: String(wanted), fee: fee + "ugnot" }, false);
+  res.gas = used;
+  return res;
+}
+
+function gnokeyOnce(key, func, args, gas = null, simulate = false) {
   const argv = ["maketx", "call", "-pkgpath", cfg.realm, "-func", func];
   for (const a of args) argv.push("-args", String(a));
-  argv.push("-gas-fee", big ? cfg.gasFeeClose : cfg.gasFee, "-gas-wanted", big ? cfg.gasWantedClose : cfg.gasWanted, "-broadcast", "-chainid", cfg.chainId, "-remote", cfg.rpc, "-insecure-password-stdin");
+  const g = gas || { wanted: cfg.gasWanted, fee: cfg.gasFee };
+  argv.push("-gas-fee", g.fee, "-gas-wanted", g.wanted, "-chainid", cfg.chainId, "-remote", cfg.rpc, "-insecure-password-stdin");
+  if (simulate) argv.push("-simulate", "only");
+  else argv.push("-broadcast");
   if (cfg.home) argv.push("-home", cfg.home);
   argv.push(key);
   return new Promise((resolve) => {
@@ -203,7 +221,7 @@ function gnokeyOnce(key, func, args, big = false) {
     p.stdout.on("data", (d) => (out += d));
     p.stderr.on("data", (d) => (out += d));
     p.stdin.end(cfg.password + "\n");
-    p.on("close", (code) => resolve({ ok: code === 0 && out.includes("OK!"), out }));
+    p.on("close", (code) => resolve({ ok: code === 0 && (simulate ? /estimated gas usage/.test(out) : out.includes("OK!")), out }));
     p.on("error", (e) => resolve({ ok: false, out: String(e) }));
   });
 }
@@ -216,7 +234,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Main loop
 
 const reported = new Map(); // `${key}|${pair}` -> round id
-const firstDone = new Set(); // `${pair}|${round}` once any of our keys reported
+const failures = new Map(); // `${key}|${pair}|${round}` -> failed attempts
 
 async function tick() {
   let fs;
@@ -259,21 +277,19 @@ async function tick() {
         reported.set(`${key}|${pair}`, round);
         continue;
       }
-      // The first report of a round also closes the previous one: more gas.
-      const opensRound = !firstDone.has(`${pair}|${round}`);
-      let res = await gnokeyCall(key, "Submit", [pair, v.toString()], opensRound);
-      if (!res.ok && /out of gas/i.test(res.out) && !opensRound) {
-        res = await gnokeyCall(key, "Submit", [pair, v.toString()], true);
-      }
-      if (res.ok) firstDone.add(`${pair}|${round}`);
+      const res = await gnokeyCall(key, "Submit", [pair, v.toString()]);
       if (res.ok) {
-        log(`${key} ${pair} = ${p} (round ${round}; ${srcTxt})`);
+        log(`${key} ${pair} = ${p} (round ${round}; gas ${(res.gas / 1e6).toFixed(1)}M; ${srcTxt})`);
         reported.set(`${key}|${pair}`, round);
       } else if (res.out.includes("already reported")) {
         reported.set(`${key}|${pair}`, round);
       } else {
         const why = res.out.match(/VM panic: (.*)/)?.[1] || res.out.split("\n").find((l) => /panic|error/i.test(l) && !/^--= Error/.test(l.trim())) || res.out.slice(0, 300);
         log(`${key} ${pair} failed: ${why.trim()}`);
+        // Two failures in a round: wait for the next round instead of hammering.
+        const fk = `${key}|${pair}|${round}`;
+        failures.set(fk, (failures.get(fk) || 0) + 1);
+        if (failures.get(fk) >= 2) reported.set(`${key}|${pair}`, round);
       }
     }
   }
