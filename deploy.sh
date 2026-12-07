@@ -212,7 +212,7 @@ if [ "${1:-}" = "slash-demo" ]; then
   bold "Fat-finger Fred now reports GNOT-USD 8% high for about 12 minutes."
   echo "  Watch it get slashed: https://tapster-gno.vercel.app/#feeds  (Last round panel)"
   echo "  and on-chain:         $GNOWEB/r/$ADMIN/tapster/v0:activity"
-  cd bot && REPORTER_KEYS="$n" KEY_PASSWORD="" CHAOS_KEY="$n" CHAOS_BPS=800 PAIRS=GNOT-USD RUN_MINUTES=12 node reporter.mjs
+  cd bot && REPORTER_KEYS="$n" CHAOS_KEY="$n" CHAOS_BPS=800 PAIRS=GNOT-USD RUN_MINUTES=12 node reporter.mjs
   exit 0
 fi
 
