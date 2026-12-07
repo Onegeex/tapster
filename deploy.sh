@@ -8,6 +8,7 @@
 #   ./deploy.sh balances   show every key's GNOT balance
 #   ./deploy.sh boost      top up and raise reporter stake, fund every reward pool
 #   ./deploy.sh slash-demo one reporter posts a bad price and gets slashed live
+#   ./deploy.sh lean       15-minute rounds for BTC, ETH and XAU to cut reporter fees
 #
 # It downloads gnokey (checksum-verified) into ./bin, creates or reuses a key
 # named tapster-admin, rewrites the package paths to that key's namespace,
@@ -175,6 +176,22 @@ if [ "${1:-}" = "boost" ]; then
 fi
 
 # ---------------------------------------------------------------------------
+# Lean: longer rounds for BTC, ETH and XAU to cut reporter fees by about 60%.
+# GNOT-USD stays at 5 minutes because Tab and Last Call lean on it.
+#   ./deploy.sh lean        (LEAN_SECS=900 by default; ./deploy.sh lean 300 undoes it)
+# Run it only while no Last Call game is open on those pairs: a game keeps
+# the round numbering it was opened with.
+if [ "${1:-}" = "lean" ]; then
+  secs="${2:-${LEAN_SECS:-900}}"
+  for p in BTC-USD ETH-USD XAU-USD; do
+    info "$p: rounds of $((secs/60)) minutes"
+    tx call -pkgpath "$TAPSTER" -func SetFeedParams -args "$p" -args "$secs" -args 2 -args 100 -args 500 -args 500 -args 2000 \
+      -gas-fee "$GAS_FEE" -gas-wanted "$GAS_WANTED" -broadcast -chainid "$CHAIN_ID" -remote "$RPC" "$KEY" >/dev/null && echo "    done" || echo "    failed"
+  done
+  exit 0
+fi
+
+# ---------------------------------------------------------------------------
 # Slash demo: one reporter posts GNOT-USD 8% too high for two rounds and is
 # slashed on-chain. Run it while recording the demo video.
 #   ./deploy.sh slash-demo
@@ -245,7 +262,7 @@ if [ "${1:-}" = "cloud" ]; then
   echo
   echo "After that the bot runs on GitHub around the clock; you can stop it on this computer."
   echo
-  echo "Each cloud reporter spends about 18 GNOT a day on fees. Top them up from https://faucet.gno.land:"
+  echo "Each cloud reporter spends about 25 GNOT a day on fees (about half after ./deploy.sh lean). Top them up from https://faucet.gno.land:"
   for i in 1 2; do echo "  cloud-r$i: $(addr_of "cloud-r$i")"; done
   echo "Check their balances any time with: ./deploy.sh balances"
   exit 0

@@ -47,6 +47,7 @@ An oracle is only as safe as the stake behind it. Being plain about the current 
 | Who reports | Two cloud reporters run by the author, plus anyone who stakes | Effectively a trusted feed while the reporter set is this small |
 | Cost to move a price | Over half the stake reporting that round | Small on testnet; it grows with every reporter who joins |
 | Who pays honest reporters | Slashes plus sponsors calling `Fund` | Rewards depend on sponsors until slashes or fees fund them |
+| Reporter fees | About 0.01 to 0.03 GNOT of gas per report; the reward is 0.002 GNOT | Reporting runs at a loss on testnet; mainnet needs read fees or larger rewards |
 | Disputes | None: a price is final when its round closes | Consumers limit damage with `MustPriceFresh` and their own bounds |
 
 What already protects consumers: a price needs `minReports` reports or the round has no answer, stale prices are refused by `PriceFresh`, the bot skips rounds where exchanges disagree by more than 2%, and stake stays slashable for an hour after a reporter leaves. The admin can raise the minimum stake with `SetProtocol` as more GNOT secures the feeds.

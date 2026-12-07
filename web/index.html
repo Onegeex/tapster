@@ -184,7 +184,7 @@ footer a{color:var(--ink-2)}
     <div class="hero-grid">
       <div>
         <h1>Live prices for every realm on gno.land.</h1>
-        <p class="lede">Reporters stake GNOT and post prices every five minutes. The stake-weighted median becomes the price. Accurate reporters earn; reporters who stray lose part of their stake. Any realm can read it for free.</p>
+        <p class="lede">Reporters stake GNOT and post prices every few minutes. The stake-weighted median becomes the price. Accurate reporters earn; reporters who stray lose part of their stake. Any realm can read it for free.</p>
       </div>
       <div class="heartbeat">
         <svg class="ring" viewBox="0 0 60 60" aria-hidden="true"><circle cx="30" cy="30" r="25" fill="none" stroke="#E4E8E2" stroke-width="6"/><circle id="ringfill" cx="30" cy="30" r="25" fill="none" stroke="#1E5A45" stroke-width="6" stroke-linecap="round" stroke-dasharray="157.1" stroke-dashoffset="157.1" transform="rotate(-90 30 30)"/></svg>
@@ -232,7 +232,7 @@ footer a{color:var(--ink-2)}
 
   <section class="view" id="v-lastcall">
     <div class="head">
-      <div><h2>Last Call</h2><p>Higher or lower in about 15 minutes? Bet GNOT on the direction. Tapster's price settles it, winners split the pot, and there is no house fee.</p></div>
+      <div><h2>Last Call</h2><p>Higher or lower three rounds from now? Bet GNOT on the direction. Tapster's price settles it, winners split the pot, and there is no house fee.</p></div>
       <div class="switch" id="lc-pairs" role="group" aria-label="Choose market"></div>
     </div>
     <div class="rail" id="lc-rail"></div>
@@ -509,12 +509,13 @@ function cardSettled(g) {
     ${refund ? `<p class="meta center" style="margin:0">Everyone was refunded.</p>` : ""}</div></article>`;
 }
 function cardLocked(g, latest) {
+  const rs = (S.feeds[g.pair] || {}).roundSecs || 300;
   const ready = latest >= g.settleAt, mU = mult(g.upPot, g.downPot), mD = mult(g.downPot, g.upPot);
   return `<article class="round locked"><div class="rh"><span>${ready ? "Ready to settle" : "Locked"}</span><span class="meta">Round ${g.round}</span></div><div class="rb">
     <div class="side up"><span>UP</span><small>${mU ? mU.toFixed(2) + "x" : "–"}</small></div>
     <dl class="kv"><dt>Start price</dt><dd>${usd(g.startPrice, g.decimals)}</dd><dt>Pot</dt><dd>${gnot(g.upPot + g.downPot)} GNOT</dd></dl>
     <div class="side down"><span>DOWN</span><small>${mD ? mD.toFixed(2) + "x" : "–"}</small></div>
-    ${ready ? `<button class="btn" data-settle="${g.pair}|${g.round}">Settle and earn 0.5%</button>` : `<p class="meta center" style="margin:0">Settles in about ${(g.settleAt - latest) * 5} minutes</p>`}</div></article>`;
+    ${ready ? `<button class="btn" data-settle="${g.pair}|${g.round}">Settle and earn 0.5%</button>` : `<p class="meta center" style="margin:0">Settles in about ${Math.round((g.settleAt - latest) * rs / 60)} minutes</p>`}</div></article>`;
 }
 function cardOpen(g, f, ok) {
   const mU = mult(g.upPot, g.downPot), mD = mult(g.downPot, g.upPot);

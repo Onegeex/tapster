@@ -199,7 +199,7 @@ async function gnokeyCall(key, func, args) {
   const used = Number(sim.out.match(/estimated gas usage:\s*(\d+)/)?.[1] || 0);
   const price = sim.out.match(/current gas price:\s*(\d+)ugnot\/(\d+)gas/);
   const num = price ? Number(price[1]) : 1, den = price ? Number(price[2]) : 1000;
-  const wanted = Math.min(cfg.maxGas, Math.ceil(used * 1.25) + 1000000);
+  const wanted = Math.min(cfg.maxGas, Math.ceil(used * Number(process.env.GAS_BUFFER || 1.1)) + 500000);
   const fee = Math.ceil((wanted * num) / den) + 1;
   const res = await gnokeyRetry(key, func, args, { wanted: String(wanted), fee: fee + "ugnot" }, false);
   res.gas = used;
