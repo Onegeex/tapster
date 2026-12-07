@@ -371,7 +371,7 @@ function bigChart(f) {
     <polygon points="${P},${H - P} ${line} ${W - P},${H - P}" fill="${c}" opacity=".08"/>
     <polyline points="${line}" fill="none" stroke="${c}" stroke-width="2.5" vector-effect="non-scaling-stroke" stroke-linejoin="round"/>
     <line id="cross" y1="${P}" y2="${H - P}" stroke="#7C8983" stroke-dasharray="3 3" vector-effect="non-scaling-stroke" style="display:none"/></svg>
-    <div class="meta" style="display:flex;justify-content:space-between;margin-top:6px"><span>Low ${usd(Math.min(...ys), f.decimals)}</span><span>Last ${h.length} rounds</span><span>High ${usd(Math.max(...ys), f.decimals)}</span></div><div class="tip" id="tip"></div>`;
+    <div class="meta" style="display:flex;justify-content:space-between;margin-top:6px"><span>Low ${usd(Math.min(...ys), f.decimals)}</span><span>Last 24 hours</span><span>High ${usd(Math.max(...ys), f.decimals)}</span></div><div class="tip" id="tip"></div>`;
 }
 function wireChart(f) {
   const svg = $("bigsvg"); if (!svg) return;
@@ -397,6 +397,8 @@ async function load() {
     const all = await render(TAPSTER, "json");
     const detailed = await Promise.all(all.feeds.map(f => render(TAPSTER, "json/" + f.pair)));
     const before = Object.fromEntries(Object.values(S.feeds).map(f => [f.pair, f.price]));
+    const cutoff = nowS() - 86400;
+    for (const f of detailed) { const h = (f.history || []).filter(x => x[0] >= cutoff); f.history = h.length >= 2 ? h : (f.history || []).slice(-2); }
     S.feeds = Object.fromEntries(detailed.map(f => [f.pair, f]));
     S.moved = Object.fromEntries(Object.keys(S.feeds).map(p => [p, before[p] !== undefined && before[p] !== S.feeds[p].price]));
     S.order = ["GNOT-USD", "BTC-USD", "ETH-USD", "XAU-USD"].filter(p => S.feeds[p]).concat(Object.keys(S.feeds).filter(p => !PAIRS[p]));
@@ -438,7 +440,7 @@ function drawDetail() {
   $("d-sub").textContent = f.hasAnswer ? `Round ${f.round}, ${f.reports} reports, ${(f.spreadBps / 100).toFixed(2)}% spread, updated ${ago(f.updatedAt)}` : "Waiting for reporters to post the first round.";
   $("d-price").textContent = f.hasAnswer ? usd(f.price, f.decimals) : "–";
   const c = changeOf(f);
-  $("d-chg").innerHTML = c === null ? "" : `${chgHTML(c)} <span class="meta">over the last ${f.history.length} rounds</span>`;
+  $("d-chg").innerHTML = c === null ? "" : `${chgHTML(c)} <span class="meta">over the last 24 hours</span>`;
   $("d-chart").innerHTML = bigChart(f); wireChart(f);
   $("d-gnoweb").href = web(`tapster/v0:feed/${f.pair}`);
   const lr = f.lastRound || [];
