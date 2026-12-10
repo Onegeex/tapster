@@ -9,6 +9,7 @@
 #   ./deploy.sh boost      top up and raise reporter stake, fund every reward pool
 #   ./deploy.sh slash-demo one reporter posts a bad price and gets slashed live
 #   ./deploy.sh lean       15-minute rounds for BTC, ETH and XAU to cut reporter fees
+#   ./deploy.sh keeper     put the oracle's admin rights behind a 24-hour timelock
 #
 # It downloads gnokey (checksum-verified) into ./bin, creates or reuses a key
 # named tapster-admin, rewrites the package paths to that key's namespace,
@@ -173,6 +174,43 @@ if [ "${1:-}" = "boost" ]; then
     fi
   done
   echo; exec "$0" balances
+fi
+
+# ---------------------------------------------------------------------------
+# Keeper: put the oracle's admin rights behind a 24-hour timelock.
+#   ./deploy.sh keeper
+# Publishes the Keeper realm with you as its owner, then hands it Tapster's
+# admin rights. Afterwards every change is proposed on the Keeper page, waits
+# 24 hours in public, and can then be executed by anyone. Only an emergency
+# pause is immediate. Run `lean` before this if you want it; afterwards
+# settings change only through Keeper.
+if [ "${1:-}" = "keeper" ]; then
+  KEEPER="gno.land/r/$ADMIN/keeper/v0"
+  rm -rf dist/keeper && mkdir -p dist && cp -R gno/r/keeper dist/keeper && rm -f dist/keeper/*_test.gno
+  sed -i.bak "s#gno.land/r/tapsterns/#gno.land/r/$ADMIN/#g; s#var owner address = \"OWNER_PLACEHOLDER\"#var owner address = \"$ADMIN\"#" dist/keeper/*.gno dist/keeper/gnomod.toml
+  rm -f dist/keeper/*.bak
+  grep -q "\"$ADMIN\"" dist/keeper/keeper.gno || die "owner address was not written"
+  s="$(pkg_status "$KEEPER")"
+  if [ -z "$s" ] || [ "$s" = "absent" ]; then
+    bold "Publishing $KEEPER"
+    tx addpkg -pkgpath "$KEEPER" -pkgdir dist/keeper -max-deposit "$MAX_DEPOSIT" \
+      -gas-fee "$ADDPKG_FEE" -gas-wanted "$ADDPKG_GAS" -broadcast -chainid "$CHAIN_ID" -remote "$RPC" "$KEY" >/dev/null || die "publishing failed"
+  fi
+  bold "Waiting for the testnet approver to enable it…"
+  for i in $(seq 1 60); do s="$(pkg_status "$KEEPER")"; printf "\r  keeper=%-8s" "${s:-?}"; [ "$s" = "live" ] && break; sleep 10; done; echo
+  [ "$s" = "live" ] || die "Keeper is not live yet; run ./deploy.sh keeper again later"
+  kaddr="$(query vm/qeval "$KEEPER.Address()" | grep -oE 'g1[0-9a-z]{38}' | head -1)"
+  cur="$(query vm/qeval "$TAPSTER.Admin()" | grep -oE 'g1[0-9a-z]{38}' | head -1)"
+  [ -n "$kaddr" ] || die "could not read the Keeper address"
+  if [ "$cur" = "$kaddr" ]; then info "Keeper already holds Tapster's admin rights"
+  elif [ "$cur" = "$ADMIN" ]; then
+    info "Handing Tapster's admin rights to Keeper ($kaddr)"
+    tx call -pkgpath "$TAPSTER" -func TransferAdmin -args "$kaddr" -gas-fee "$GAS_FEE" -gas-wanted "$GAS_WANTED" \
+      -broadcast -chainid "$CHAIN_ID" -remote "$RPC" "$KEY" >/dev/null || die "transfer failed"
+  else die "Tapster's admin is $cur, not you; nothing to hand over"; fi
+  bold "Done. Tapster admin: $(query vm/qeval "$TAPSTER.Admin()" | grep -oE 'g1[0-9a-z]{38}' | head -1)"
+  echo "  Keeper page: $GNOWEB/r/$ADMIN/keeper/v0"
+  exit 0
 fi
 
 # ---------------------------------------------------------------------------

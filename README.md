@@ -48,7 +48,10 @@ An oracle is only as safe as the stake behind it. Being plain about the current 
 | Cost to move a price | Over half the stake reporting that round | Small on testnet; it grows with every reporter who joins |
 | Who pays honest reporters | Slashes plus sponsors calling `Fund` | Rewards depend on sponsors until slashes or fees fund them |
 | Reporter fees | About 0.01 to 0.03 GNOT of gas per report; the reward is 0.002 GNOT | Reporting runs at a loss on testnet; mainnet needs read fees or larger rewards |
+| Admin | The Keeper timelock: 24-hour public delay on every change, instant pause only | A compromised owner key can pause a feed, but cannot change prices, stake or rules without a day's warning |
 | Disputes | None: a price is final when its round closes | Consumers limit damage with `MustPriceFresh` and their own bounds |
+
+**Admin behind a timelock.** The oracle's admin is not a personal key but the [Keeper](gno/r/keeper) realm (`./deploy.sh keeper`). The owner can only *propose* a change; it waits 24 hours on the Keeper page, where reporters and consumers can read it, and then anyone can execute it. Unexecuted proposals lapse after 7 days. The only immediate power is an emergency pause of one feed, and reopening it waits the full 24 hours. Ownership, or Tapster's admin rights themselves, can move to a DAO the same way. The admin could never touch stake or rewards in the first place, and slashing is capped at 20%.
 
 What already protects consumers: a price needs `minReports` reports or the round has no answer, stale prices are refused by `PriceFresh`, the bot skips rounds where exchanges disagree by more than 2%, and stake stays slashable for an hour after a reporter leaves. The admin can raise the minimum stake with `SetProtocol` as more GNOT secures the feeds.
 
@@ -134,6 +137,7 @@ gno/p/tapmath/   pure math: weighted median, deviation, USD<->ugnot, formatting 
 gno/r/tapster/   the oracle realm: staking, rounds, slashing, rewards, reads, gnoweb UI (+14 tests)
 gno/r/tab/       consumer: bar tabs in USD paid in GNOT (+4 tests, incl. exact coin balances)
 gno/r/lastcall/  consumer: UP/DOWN prediction game settled by Tapster (+6 tests)
+gno/r/keeper/    holds the oracle's admin rights behind a 24-hour timelock (+2 tests)
 bot/             reporter bot (Node 18+, no dependencies)
 web/index.html   web app: live feeds, charts, staking and Tab flows via Adena
 deploy.sh        one-command deploy to onyx-1
@@ -149,6 +153,7 @@ deploy.sh        one-command deploy to onyx-1
 ./deploy.sh status       # check whether onyx's approver has enabled the packages
 ./deploy.sh boost        # raise reporter stake and fund every reward pool
 ./deploy.sh slash-demo   # one reporter posts GNOT-USD 8% high and is slashed on-chain
+./deploy.sh keeper       # move the oracle's admin rights behind the 24-hour timelock
 ```
 
 The script asks you to fund the new address from [faucet.gno.land](https://faucet.gno.land) (about 40 GNOT). It rewrites the package paths to your address's namespace, writes your address as admin, submits the packages in dependency order, and waits for the testnet approver. Onyx stores new packages as inert until the approver enables them.
@@ -171,16 +176,17 @@ Open `dist/index.html` (written by `deploy.sh`), or host `web/index.html` anywhe
 ### Tests
 
 ```sh
-gno test ./gno/p/tapmath ./gno/r/tapster ./gno/r/tab ./gno/r/lastcall
+gno test ./gno/p/tapmath ./gno/r/tapster ./gno/r/tab ./gno/r/lastcall ./gno/r/keeper
 ```
 
-The 34 tests cover the median and weighted median, the conversions, the staking rules and the code-realm payment bypass. They also cover rewards and slashing, stake weight beating cheap liars, quorum, lazy finalization, freshness, the unbonding and open-round escape, admin bounds, rendering, Tab payments with exact balances, and every Last Call path: pari-mutuel payouts, settler tips, tie, one-sided and expiry refunds, stale-price blocking and overflow bounds.
+The 36 tests cover the median and weighted median, the conversions, the staking rules and the code-realm payment bypass. They also cover rewards and slashing, stake weight beating cheap liars, quorum, lazy finalization, freshness, the unbonding and open-round escape, admin bounds, rendering, Tab payments with exact balances, and every Last Call path: pari-mutuel payouts, settler tips, tie, one-sided and expiry refunds, stale-price blocking and overflow bounds, plus the Keeper timelock: owner-only proposals, the 24-hour wait, execution by anyone, cancel, lapse, instant pause and ownership hand-over.
 
 ## Roadmap
 
 - Mainnet deployment once the hackathon closes, then monthly releases.
 - More pairs (SOL, USDC peg monitor, NGN-USD) and per-feed heartbeat updates.
 - A `p/` client package with TWAP helpers over `History`.
+- ~~Timelocked admin~~ done: [Keeper](gno/r/keeper).
 - A challenge window and per-reporter stake caps (see Economic security above).
 - Reporter reputation that decays, using the cross-realm reputation work in the ecosystem.
 
